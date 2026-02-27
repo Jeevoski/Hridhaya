@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hridhaya Phone Sensor Test</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            background-color: #1e1e1e;
+            color: white;
+            padding: 20px;
+            text-align: center;
+        }
+
+        .btn {
+            background-color: #e74c3c;
+            color: white;
+            padding: 15px 30px;
+            font-size: 20px;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            margin-top: 20px;
+        }
+
+        .log {
+            margin-top: 20px;
+            background: #000;
+            padding: 10px;
+            height: 300px;
+            overflow-y: scroll;
+            text-align: left;
+            font-family: monospace;
+        }
+
+        h2 {
+            color: #e74c3c;
+        }
+    </style>
+</head>
+
+<body>
+    <h2>Hridhaya Edge App</h2>
+    <h4>Agentic AI First-Responder</h4>
+
+    <div>
+        <label>Server IP:</label><br>
+        <input type="text" id="apiUrl" value="172.20.25.131:8000"
+            style="width:90%; padding:10px; margin-top:5px; margin-bottom: 15px; border-radius: 5px; text-align: center;">
+    </div>
+
+    <div>
+        <button class="btn" id="emgnBtn" onclick="requestAccess('emgn')" style="background-color: #e74c3c;">START FALL
+            MONITOR</button>
+        <button class="btn" id="stethBtn" onclick="requestAccess('steth')" style="background-color: #0984e3;">🩺 USE
+            DIGITAL STETHOSCOPE</button>
+        <button class="btn" id="stopBtn" onclick="stopTracking()"
+            style="background-color: #2ecc71; display:none; width: 85%;">STOP MONITORING</button>
+    </div>
+
+    <div class="log" id="logBox">Waiting to start...</div>
+
+    <script>
+        let isTracking = false;
+        let accelData = [];
+        let gyroData = [];
+        let logBox = document.getElementById("logBox");
+        let activeInterval = null;
+        let mode = "";
+
+        function logInfo(msg) {
+            logBox.innerHTML += `<br>[${new Date().toLocaleTimeString()}] ` + msg;
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        function requestAccess(selectedMode) {
+            mode = selectedMode;
+            if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+                DeviceMotionEvent.requestPermission()
+                    .then(permissionState => {
+                        if (permissionState === 'granted') {
+                            startSensors();
+                        } else {
+                            logInfo("Permission denied.");
+                        }
+                    })
+                    .catch(console.error);
+            } else {
+                startSensors();
+            }
+        }
+
+        function stopTracking() {
+            isTracking = false;
+            clearInterval(activeInterval);
+            window.removeEventListener('devicemotion', handleMotion);
+            document.getElementById("emgnBtn").style.display = "inline-block";
+            document.getElementById("stethBtn").style.display = "inline-block";
+            document.getElementById("stopBtn").style.display = "none";
+            logInfo("<br><b>[SYSTEM STOPPED]</b>");
+        }
+
+        function startSensors() {
+            if (isTracking) return;
+            isTracking = true;
+            accelData = []; gyroData = [];
+
+            document.getElementById("emgnBtn").style.display = "none";
+            document.getElementById("stethBtn").style.display = "none";
+            document.getElementById("stopBtn").style.display = "inline-block";
+
+            window.addEventListener('devicemotion', handleMotion);
+
+            if (mode === 'emgn') {
+                logInfo("<br><span style='color:#e74c3c'><b>[EMERGENCY FALL MONITOR ACTIVE]</b></span><br>Running seamlessly in background...");
+                // Background Fall Monitor sends short 3s bursts purely for rapid fall detection
+                activeInterval = setInterval(() => sendPayload('/api/v1/sensor-data'), 3000);
+            } else if (mode === 'steth') {
+                logInfo("<br><span style='color:#0984e3'><b>[DIGITAL STETHOSCOPE MODE ACTIVE]</b></span><br>Please place phone flat on your chest. Measuring for 10 seconds...");
+                // Stethoscope mode waits 10 seconds to collect enough clean gyro recoil data for BPM math
+                activeInterval = setInterval(() => {
+                    sendPayload('/api/v1/stethoscope');
+                    stopTracking(); // Only take one 10s reading, then stop
+                }, 10000);
+            }
+        }
+
+        function handleMotion(event) {
+            if (event.accelerationIncludingGravity && event.accelerationIncludingGravity.x !== null) {
+                accelData.push({
+                    x: event.accelerationIncludingGravity.x,
+                    y: event.accelerationIncludingGravity.y,
+                    z: event.accelerationIncludingGravity.z
+                });
+            }
+            if (event.rotationRate && event.rotationRate.alpha !== null) {
+                gyroData.push({
+                    x: event.rotationRate.alpha,
+                    y: event.rotationRate.beta,
+                    z: event.rotationRate.gamma
+                });
+            }
+        }
+
+        function sendPayload(endpoint) {
+            if (accelData.length < 10) return; // Prevent empty sends
+
+            const payload = {
+                user_id: "live_phone_user",
+                timestamp: Date.now() / 1000.0,
+                accelerometer: accelData,
+                gyroscope: gyroData,
+                location_lat: 12.9716,
+                location_lng: 77.5946
+            };
+
+            const baseUrl = document.getElementById("apiUrl").value;
+            const fullUrl = baseUrl.startsWith("http") ? baseUrl + endpoint : "http://" + baseUrl + endpoint;
+
+            if (mode === 'emgn') {
+                let maxForce = 0;
+                for (let i = 0; i < accelData.length; i++) {
+                    let mag = Math.sqrt(accelData[i].x ** 2 + accelData[i].y ** 2 + accelData[i].z ** 2);
+                    if (mag > maxForce) maxForce = mag;
+                }
+                logInfo(`[MONITOR] Checking Impact: Max Force = ${maxForce.toFixed(1)} m/s²...`);
+            } else {
+                logInfo("[STETHOSCOPE] Processing 10s of clinical macro-rotations...");
+            }
+
+            fetch(fullUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            })
+                .then(res => res.json())
+                .then(data => {
+                    if (mode === 'steth') {
+                        let status_msg = `<br><span style="color:#00d2d3"><b>Heart Rate (GCG):</b> ${data.bpm === 0 ? "Motion Artifact/Noise" : data.bpm.toFixed(1) + " BPM"}</span>`;
+                        status_msg += `<br><span style="color:#ff9f43"><b>Cardiac Risk:</b> ${data.risk.toFixed(1)}%</span>`;
+                        status_msg += `<br><span style="color:#ff4757"><b>Engine Action:</b> ${data.action_taken}</span><br>`;
+                        logInfo(status_msg);
+                    } else {
+                        if (data.action_taken !== "Operation nominal. Signal logged.") {
+                            logInfo(`<span style="color:#ff4757"><b>Emergency Agent:</b> ${data.action_taken}</span>`);
+                        } else {
+                            logInfo(`<span style="color:#2ecc71">Status: Nominal</span>`);
+                        }
+                    }
+                })
+                .catch(err => {
+                    logInfo(`<span style="color:red">API Error: ${err.message}</span>`);
+                });
+
+            accelData = [];
+            gyroData = [];
+        }
+    </script>
+</body>
+
+</html>

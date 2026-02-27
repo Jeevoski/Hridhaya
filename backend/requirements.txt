@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+pydantic
+websockets
+python-dotenv
+razorpay
+cryptography
+requests
